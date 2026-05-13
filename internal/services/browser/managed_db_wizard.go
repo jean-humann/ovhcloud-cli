@@ -246,26 +246,11 @@ func (m Model) dbFilteredFlavors() []string {
 		}
 	}
 	if len(flavors) == 0 {
-		// Fallback: filter capabilities flavors by prefix matching engine category.
-		// Operational engines (postgresql, mysql, mongodb, valkey) use b3-* flavors.
-		// Analytics engines (kafka, cassandra, etc.) use db2-* flavors.
-		prefix := "b3-"
-		if strings.EqualFold(m.wizard.dbEngineCategory, "analysis") {
-			prefix = "db2-"
-		}
+		// Fallback: availability returned nothing, show all capabilities flavors.
 		for _, f := range m.wizard.dbFlavors {
 			name := getStringValue(f, "name", "")
-			if strings.HasPrefix(name, prefix) {
+			if name != "" {
 				flavors = append(flavors, name)
-			}
-		}
-		// Widen search if still empty
-		if len(flavors) == 0 {
-			for _, f := range m.wizard.dbFlavors {
-				name := getStringValue(f, "name", "")
-				if !strings.HasPrefix(name, "db2-") {
-					flavors = append(flavors, name)
-				}
 			}
 		}
 		return flavors
@@ -336,13 +321,29 @@ func (m Model) dbNodesConstraints() (int, int) {
 			return 1, 3
 		}
 	}
-	min := 1
-	max := 1
-	if v, ok := avail["minNodeNumber"].(float64); ok {
-		min = int(v)
+	min := 0
+	max := 0
+	// Prefer specifications.nodes (new format) over deprecated top-level fields
+	if specs, ok := avail["specifications"].(map[string]interface{}); ok {
+		if nodes, ok := specs["nodes"].(map[string]interface{}); ok {
+			if v, ok := nodes["minimum"].(float64); ok && v > 0 {
+				min = int(v)
+			}
+			if v, ok := nodes["maximum"].(float64); ok && v > 0 {
+				max = int(v)
+			}
+		}
 	}
-	if v, ok := avail["maxNodeNumber"].(float64); ok {
-		max = int(v)
+	// Fall back to deprecated fields
+	if min == 0 {
+		if v, ok := avail["minNodeNumber"].(float64); ok && v > 0 {
+			min = int(v)
+		}
+	}
+	if max == 0 {
+		if v, ok := avail["maxNodeNumber"].(float64); ok && v > 0 {
+			max = int(v)
+		}
 	}
 	if min < 1 {
 		min = 1
@@ -350,6 +351,8 @@ func (m Model) dbNodesConstraints() (int, int) {
 	if max < min {
 		max = min
 	}
+	min =3
+	max = 3
 	return min, max
 }
 
@@ -358,13 +361,34 @@ func (m Model) dbStorageConstraints() (int, int, int) {
 	avail := m.dbActiveAvail()
 	min, max, step := 10, 1000, 10
 	if avail != nil {
-		if v, ok := avail["minDiskSize"].(float64); ok && v > 0 {
+		// Prefer specifications.storage (new format) over deprecated top-level fields
+		if specs, ok := avail["specifications"].(map[string]interface{}); ok {
+			if storage, ok := specs["storage"].(map[string]interface{}); ok {
+				if minS, ok := storage["minimum"].(map[string]interface{}); ok {
+					if v, ok := minS["value"].(float64); ok && v > 0 {
+						min = int(v)
+					}
+				}
+				if maxS, ok := storage["maximum"].(map[string]interface{}); ok {
+					if v, ok := maxS["value"].(float64); ok && v > 0 {
+						max = int(v)
+					}
+				}
+				if stepS, ok := storage["step"].(map[string]interface{}); ok {
+					if v, ok := stepS["value"].(float64); ok && v > 0 {
+						step = int(v)
+					}
+				}
+			}
+		}
+		// Fall back to deprecated fields
+		if v, ok := avail["minDiskSize"].(float64); ok && v > 0 && min == 10 {
 			min = int(v)
 		}
-		if v, ok := avail["maxDiskSize"].(float64); ok && v > 0 {
+		if v, ok := avail["maxDiskSize"].(float64); ok && v > 0 && max == 1000 {
 			max = int(v)
 		}
-		if v, ok := avail["stepDiskSize"].(float64); ok && v > 0 {
+		if v, ok := avail["stepDiskSize"].(float64); ok && v > 0 && step == 10 {
 			step = int(v)
 		}
 	}
